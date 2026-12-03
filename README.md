@@ -18,8 +18,8 @@ la app calcula el tiempo y te guía paso a paso con avisos de **cuándo agitar**
 - Modo luz roja, pantalla siempre encendida durante el revelado y funcionamiento sin conexión.
 - Si bloqueás el teléfono o cerrás la app, el cronómetro sigue bien porque se calcula con la hora real.
 
-> ⚠️ Los tiempos del catálogo base son de referencia y **no están verificados** contra Massive Dev Chart.
-> Confirmalos antes de revelar y guardalos con “Editar tiempo”.
+> Los tiempos del catálogo salen de las hojas técnicas oficiales de Ilford, Kodak y Foma
+> (más algunas filas de Massive Dev Chart). Cada tiempo muestra su fuente con un enlace al PDF.
 
 ## Publicar en GitHub Pages
 1. Subí el repo a GitHub (`git push origin main`).
@@ -33,7 +33,7 @@ Cuando publiques cambios, subí `VERSION` en `sw.js` para que los teléfonos des
 - **Android (Chrome):** menú ⋮ → *Instalar app*.
 
 ## Agregar tiempos al catálogo base
-Editá `js/data.js`: cada fila es `[película, revelador, dilución, ISO, minutos 35mm, minutos 120 (opcional)]`.
+Editá `js/data.js`: cada película tiene una tabla `dilución@EI=minutos` por revelador y una fuente en `SOURCES`. El formato está explicado al principio del archivo.
 
 ## Probar en local
 Necesita un servidor (los módulos ES no funcionan con `file://`):
