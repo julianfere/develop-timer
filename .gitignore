@@ -1,0 +1,20 @@
+# Capturas y logs de pruebas con Playwright
+.playwright-mcp/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores
+.vscode/
+.idea/
+*.swp
+
+# Configuración local de Claude Code
+.claude/settings.local.json
+
+# Varios
+node_modules/
+*.log
+.env
