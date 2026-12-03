@@ -1,4 +1,4 @@
-import { BUILTIN, AGIT, STEP_AGIT, DEFAULT_STEPS, mdcUrl } from './data.js';
+import { BUILTIN, BOX_ISO, AGIT, STEP_AGIT, DEFAULT_STEPS, mdcUrl } from './data.js';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -87,7 +87,8 @@ function currentCombo() {
 function devSeconds(combo = currentCombo()) {
   if (!combo) return 0;
   const base = sel.fmt === '120' && combo.t120 ? combo.t120 : combo.t;
-  return round5(base * 60 * tempFactor(sel.temp));
+  const baseTemp = combo.temp || 20;
+  return round5(base * 60 * tempFactor(sel.temp) / tempFactor(baseTemp));
 }
 
 /** Normaliza la selección para que siempre apunte a algo que existe. */
@@ -103,8 +104,9 @@ function normalize() {
   if (!dils.includes(sel.dil)) sel.dil = dils[0] ?? null;
   const isos = uniq(forDev.filter((c) => c.dil === sel.dil).map((c) => c.iso)).sort(isoSort);
   if (!isos.includes(sel.iso)) {
-    // preferir la ISO más baja (normalmente la nominal)
-    sel.iso = isos[0] ?? null;
+    // preferir la ISO nominal de la película, o la más cercana
+    const box = BOX_ISO[sel.f];
+    sel.iso = isos.includes(box) ? box : isos.reduce((a, b) => (Math.abs(b - box) < Math.abs(a - box) ? b : a), isos[0]) ?? null;
   }
   return { cat, films, forFilm, devs, dils, isos };
 }
@@ -139,7 +141,7 @@ function renderSetup() {
   $('#dil').replaceChildren(...dils.map((d) => chip(d, d === sel.dil, () => { sel.dil = d; sel.iso = null; update(); })));
 
   // ISO nominal = la más frecuente / menor para la película
-  const nominal = Math.min(...forFilm.map((c) => c.iso));
+  const nominal = BOX_ISO[sel.f] || Math.min(...forFilm.map((c) => c.iso));
   $('#iso').replaceChildren(...isos.map((i) => {
     let tag = '';
     if (i > nominal) tag = `+${Math.round(Math.log2(i / nominal) * 10) / 10}`;
@@ -159,8 +161,22 @@ function renderSetup() {
     const base = sel.fmt === '120' && combo.t120 ? combo.t120 : combo.t;
     const parts = [`${sel.d} ${sel.dil} · EI ${sel.iso} · ${sel.fmt === '120' ? '120' : '35 mm'}`];
     sub.replaceChildren(parts[0]);
-    if (sel.temp !== 20) {
-      sub.append(el('br'), 'Base ', el('b', { textContent: `${fmt(base * 60)} a 20 °C` }), ` → ajustado a ${sel.temp.toFixed(1)} °C`);
+    const baseTemp = combo.temp || 20;
+    if (combo.range) {
+      sub.append(el('br'), 'La hoja indica ', el('b', { textContent: `${fmt(combo.range[0] * 60)}–${fmt(combo.range[1] * 60)} a ${baseTemp} °C` }), ': se usa el punto medio');
+    }
+    if (sel.temp !== baseTemp) {
+      sub.append(el('br'), 'Base ', el('b', { textContent: `${fmt(base * 60)} a ${baseTemp} °C` }), ` → ajustado a ${sel.temp.toFixed(1)} °C`);
+      if (baseTemp !== 20) {
+        const use = el('button', { type: 'button', className: 'link', textContent: `usar ${baseTemp} °C` });
+        use.addEventListener('click', () => { sel.temp = baseTemp; update(); });
+        sub.append(el('br'), `La hoja sólo da este tiempo a ${baseTemp} °C (el ajuste es aproximado) · `, use);
+      }
+    }
+    if (combo.ref?.agit && combo.ref.agit !== sel.agit && AGIT[combo.ref.agit]) {
+      const use = el('button', { type: 'button', className: 'link', textContent: `usar ${AGIT[combo.ref.agit].label}` });
+      use.addEventListener('click', () => { sel.agit = combo.ref.agit; update(); });
+      sub.append(el('br'), `La hoja usa agitación ${AGIT[combo.ref.agit].label.toLowerCase()} · `, use);
     }
     if (sel.fmt === '120' && !combo.t120) sub.append(el('br'), 'Sin tiempo específico para 120: se usa el de 35 mm.');
   } else sub.textContent = '';
@@ -168,9 +184,11 @@ function renderSetup() {
   if (combo?.src === 'custom') {
     note.className = 'note';
     note.textContent = '✓ Tiempo guardado por vos.';
-  } else if (combo?.mdc) {
+  } else if (combo?.ref) {
     note.className = 'note';
-    note.textContent = '✓ Verificado en Massive Dev Chart.';
+    note.replaceChildren('✓ Fuente: ');
+    if (combo.ref.url) note.append(el('a', { href: combo.ref.url, target: '_blank', rel: 'noopener', textContent: combo.ref.label }));
+    else note.append(combo.ref.label);
   } else {
     note.className = 'note warn';
     note.textContent = 'Tiempo de referencia del catálogo base. Confirmalo en Massive Dev Chart o en la hoja técnica antes de revelar, y guardalo con “Editar tiempo”.';
@@ -228,6 +246,7 @@ function update() { saveSel(); renderSetup(); }
 
 /* ================= Mis tiempos ================= */
 let editingKey = null;
+let editingTemp = 20;
 function fillDatalists() {
   const cat = catalog();
   $('#filmList').replaceChildren(...uniq(cat.map((c) => c.f)).sort().map((f) => el('option', { value: f })));
@@ -236,6 +255,8 @@ function fillDatalists() {
 function openCombo(c, title) {
   fillDatalists();
   editingKey = c ? keyOf(c) : null;
+  editingTemp = c?.temp || 20;
+  $("#comboTempNote").textContent = `Tiempos a ${editingTemp} °C. La app ajusta por temperatura.`;
   $('#comboTitle').textContent = title;
   $('#cFilm').value = c?.f ?? '';
   $('#cDev').value = c?.d ?? '';
@@ -263,7 +284,7 @@ $('#formCombo').addEventListener('submit', (e) => {
   }
   const c = {
     f: $('#cFilm').value.trim(), d: $('#cDev').value.trim(), dil: $('#cDil').value.trim(),
-    iso, t: t / 60, t120: t120 ? t120 / 60 : null,
+    iso, t: t / 60, t120: t120 ? t120 / 60 : null, ...(editingTemp !== 20 ? { temp: editingTemp } : {}),
   };
   // si se editó una personalizada y cambió la clave, borrar la vieja
   if (editingKey && editingKey !== keyOf(c)) custom = custom.filter((x) => keyOf(x) !== editingKey);
@@ -314,7 +335,7 @@ function importData(data) {
   const n = { times: 0, chems: 0, log: 0 };
   const arr = Array.isArray(data) ? data : data.times;
   const valid = (arr || []).filter((c) => c && c.f && c.d && c.dil && c.iso > 0 && c.t > 0)
-    .map((c) => ({ f: String(c.f), d: String(c.d), dil: String(c.dil), iso: Number(c.iso), t: Number(c.t), t120: c.t120 > 0 ? Number(c.t120) : null }));
+    .map((c) => ({ f: String(c.f), d: String(c.d), dil: String(c.dil), iso: Number(c.iso), t: Number(c.t), t120: c.t120 > 0 ? Number(c.t120) : null, ...(c.temp > 0 && c.temp !== 20 ? { temp: Number(c.temp) } : {}) }));
   if (valid.length) {
     const map = new Map(custom.map((c) => [keyOf(c), c]));
     for (const c of valid) map.set(keyOf(c), c);

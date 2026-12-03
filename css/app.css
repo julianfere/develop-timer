@@ -288,3 +288,4 @@ dialog::backdrop { background: rgba(0,0,0,.65); backdrop-filter: blur(3px); }
 .check:has(input:checked) { border-color: var(--accent); }
 .chem-left strong.word { font-size: 20px; }
 .chem-meta.spaced { margin-top: 10px; }
+.note a { color: inherit; text-underline-offset: 3px; }
