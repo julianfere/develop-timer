@@ -22,7 +22,7 @@ const SOURCES = {
   'foma-100':    { label: 'Hoja técnica Fomapan 100 Classic (05/22)', url: 'https://foma.cz/en/fomapan-100', agit: 'std' },
   'foma-200':    { label: 'Hoja técnica Fomapan 200 Creative (05/22)', url: 'https://foma.cz/en/fomapan-200', agit: 'std' },
   'foma-400':    { label: 'Hoja técnica Fomapan 400 Action (04/23)', url: 'https://foma.cz/en/fomapan-400', agit: 'std' },
-  'mdc-romek':   { label: 'Massive Dev Chart', url: 'https://www.digitaltruth.com/devchart.php?Film=Fomapan+400&Developer=Romek%25&mdc=Search&TempUnits=C&TimeUnits=D' },
+  'mdc-romek':   { label: 'Massive Dev Chart (Romek)', url: 'https://www.digitaltruth.com/devchart.php?Film=%25&Developer=Romek%25&mdc=Search&TempUnits=C&TimeUnits=D' },
 };
 
 // ISO nominal de cada película (para marcar push / pull).
@@ -30,6 +30,8 @@ export const BOX_ISO = {
   'Ilford HP5 Plus': 400, 'Ilford FP4 Plus': 125, 'Ilford Delta 100': 100, 'Ilford Delta 400': 400,
   'Ilford Delta 3200': 3200, 'Ilford Pan F Plus': 50, 'Kodak Tri-X 400': 400, 'Kodak T-Max 400': 400,
   'Kodak T-Max 100': 100, 'Fomapan 100': 100, 'Fomapan 200': 200, 'Fomapan 400': 400,
+  'Kentmere 200': 200, 'Kentmere 400': 400, 'Ilford Pan 400': 400, 'Rollei RPX 100': 100,
+  'Holga 400': 400, 'Lucky SHD 100': 100, 'Adox Silvermax': 100, 'Adox CMS 20 II': 20,
 };
 
 const ID11_D76 = (t) => ({ 'Ilford ID-11': t, 'Kodak D-76': t });
@@ -155,9 +157,21 @@ const TABLES = [
     ...ID11_D76('Stock@400=7-8'),
     'Tetenal Ultrafin T-Plus': '1+4@400=7.5-8',
   }],
-  ['Fomapan 400', 'mdc-romek', {
-    'Romek PQ7': '1+3@400=12.5 1+3@1600=25',
-  }],
+  // Romek (Argentina): no publica hoja técnica; tiempos de Massive Dev Chart.
+  ...[
+    ['Fomapan 100',     'Romek PQ7', '1+3@100=10 1+3@400=12'],
+    ['Fomapan 200',     'Romek PQ7', '1+3@200=11.5'],
+    ['Fomapan 400',     'Romek PQ7', '1+3@400=12.5 1+3@1600=25'],
+    ['Ilford HP5 Plus', 'Romek PQ7', '1+3@400=12'],
+    ['Ilford Pan 400',  'Romek PQ7', '1+3@400=18'],
+    ['Kentmere 200',    'Romek PQ7', '1+3@200=11'],
+    ['Kentmere 400',    'Romek PQ7', '1+3@400=14'],
+    ['Rollei RPX 100',  'Romek PQ7', '1+3@100=20'],
+    ['Holga 400',       'Romek PQ7', '1+3@400=12.5 1+3@1600=25'],
+    ['Lucky SHD 100',   'Romek PQ7', '1+3@100=10~17'],
+    ['Adox Silvermax',  'Romek PQ9', '1+9@100=10'],
+    ['Adox CMS 20 II',  'Romek PQ9', '1+53@25=33'],
+  ].map(([f, d, t]) => [f, 'mdc-romek', { [d]: t }]),
 ];
 
 const parseRow = (tok) => {
@@ -190,6 +204,14 @@ export const MDC_TERMS = {
   'Fomapan 100': 'Fomapan 100',
   'Fomapan 200': 'Fomapan 200',
   'Fomapan 400': 'Fomapan 400',
+  'Kentmere 200': 'Kentmere 200',
+  'Kentmere 400': 'Kentmere 400',
+  'Ilford Pan 400': 'Pan 400',
+  'Rollei RPX 100': 'RPX 100',
+  'Holga 400': 'Holga 400',
+  'Lucky SHD 100': 'Lucky SHD 100',
+  'Adox Silvermax': 'Silvermax',
+  'Adox CMS 20 II': 'CMS 20',
 };
 
 export const mdcUrl = (film, dev = '') => {

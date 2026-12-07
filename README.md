@@ -19,7 +19,7 @@ la app calcula el tiempo y te guía paso a paso con avisos de **cuándo agitar**
 - Si bloqueás el teléfono o cerrás la app, el cronómetro sigue bien porque se calcula con la hora real.
 
 > Los tiempos del catálogo salen de las hojas técnicas oficiales de Ilford, Kodak y Foma
-> (más algunas filas de Massive Dev Chart). Cada tiempo muestra su fuente con un enlace al PDF.
+> (más los reveladores Romek PQ7 y PQ9, tomados de Massive Dev Chart porque Romek no publica hoja técnica). Cada tiempo muestra su fuente con un enlace al PDF.
 
 ## Publicar en GitHub Pages
 1. Subí el repo a GitHub (`git push origin main`).

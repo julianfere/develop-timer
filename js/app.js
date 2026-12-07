@@ -1,5 +1,11 @@
 import { BUILTIN, BOX_ISO, AGIT, STEP_AGIT, DEFAULT_STEPS, mdcUrl } from './data.js';
 
+/* Sin zoom: iOS ignora user-scalable=no, así que se bloquea el pellizco a mano. */
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props = {}, ...kids) => {

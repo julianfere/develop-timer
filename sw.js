@@ -1,6 +1,6 @@
 // Service worker: guarda la app para usarla sin conexión.
 // Subí VERSION cada vez que publiques cambios para que los teléfonos actualicen.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = `revelado-${VERSION}`;
 const ASSETS = [
   './',
