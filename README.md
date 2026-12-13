@@ -6,6 +6,9 @@ la app calcula el tiempo y te guía paso a paso con avisos de **cuándo agitar**
 
 ## Funciones
 - Catálogo de combinaciones película + revelador, con ajuste por temperatura (base 20 °C).
+- **Forzar**: muestra EI de −2 a +3 pasos que la hoja no trae, con tiempo estimado (interpola
+  entre las EI de la hoja o extrapola con su pendiente; con un solo dato usa +40 % / −23 % por paso).
+  Se marcan como estimados y podés guardarlos en "Mis tiempos" cuando los confirmes.
 - Esquemas de agitación: Ilford, Kodak, estándar, semi-stand, stand y continua.
   Pitido, vibración (Android) y flash en pantalla para avisar cuándo agitar, cuándo parar y cuándo vaciar el tanque.
 - Pasos configurables: prelavado, revelador, stop, fijador, lavado y humectante.

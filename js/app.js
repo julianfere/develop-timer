@@ -79,16 +79,79 @@ const dilSort = (a, b) => {
   return n(a) - n(b) || String(a).localeCompare(String(b));
 };
 
+/* ================= forzado (push / pull estimado) ================= */
+const STD_ISO = [6, 8, 10, 12, 16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
+  1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800, 25600];
+const FORCE_STOPS = [-2, -1, 1, 2, 3];
+const PUSH_STEP = 1.4;   // +40 % de tiempo por paso de push (regla habitual)
+const PULL_STEP = 0.77;  // −23 % por paso de pull
+const nearestIso = (v) => STD_ISO.reduce((a, b) => (Math.abs(Math.log2(b / v)) < Math.abs(Math.log2(a / v)) ? b : a));
+const nominalIso = (f, isos) => BOX_ISO[f] || Math.min(...isos);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * Tiempo estimado para una EI sin dato, a partir de las EI que sí tiene la hoja
+ * para esa película + revelador + dilución. Entre dos EI conocidas interpola
+ * (escala logarítmica); fuera del rango extrapola con la pendiente de la hoja
+ * (acotada) o, si hay un solo dato, con la regla de +40 % / −23 % por paso.
+ */
+function estimateCombo(points, iso) {
+  if (!points.length) return null;
+  const temps = uniq(points.map((p) => p.temp || 20));
+  const temp = temps.length === 1 ? temps[0] : 20;
+  // llevar todo a una misma temperatura
+  const pts = points.map((p) => {
+    const k = tempFactor(temp) / tempFactor(p.temp || 20);
+    return { s: Math.log2(p.iso), t: p.t * k, t120: (p.t120 || p.t) * k, iso: p.iso };
+  }).sort((a, b) => a.s - b.s);
+  const s = Math.log2(iso);
+  const lo = [...pts].reverse().find((p) => p.s < s);
+  const hi = pts.find((p) => p.s > s);
+  let t, t120, from;
+  if (lo && hi) {
+    const w = (s - lo.s) / (hi.s - lo.s);
+    t = lo.t * (hi.t / lo.t) ** w;
+    t120 = lo.t120 * (hi.t120 / lo.t120) ** w;
+    from = `interpolado entre EI ${lo.iso} y ${hi.iso}`;
+  } else if (lo) {
+    const a = pts.length > 1 ? pts[pts.length - 2] : null;
+    const k = a ? clamp((lo.t / a.t) ** (1 / (lo.s - a.s)), 1.15, 1.7) : PUSH_STEP;
+    const n = s - lo.s;
+    t = lo.t * k ** n; t120 = lo.t120 * k ** n;
+    from = `push desde EI ${lo.iso}, +${Math.round((k - 1) * 100)} % por paso`;
+  } else {
+    const b = pts.length > 1 ? pts[1] : null;
+    const k = b ? clamp((hi.t / b.t) ** (1 / (b.s - hi.s)), 0.75, 0.85) : PULL_STEP;
+    const n = hi.s - s;
+    t = hi.t * k ** n; t120 = hi.t120 * k ** n;
+    from = `pull desde EI ${hi.iso}, −${Math.round((1 - k) * 100)} % por paso`;
+  }
+  const has120 = points.some((p) => p.t120);
+  return { ...points[0], iso, t, t120: has120 ? t120 : null, range: null, temp: temp !== 20 ? temp : undefined, src: 'est', from };
+}
+
 /* ================= estado de configuración ================= */
-const defaults = () => ({ f: null, d: null, dil: null, iso: null, fmt: '35', temp: 20, agit: 'ilford', steps: clone(DEFAULT_STEPS) });
+const defaults = () => ({ f: null, d: null, dil: null, iso: null, force: false, fmt: '35', temp: 20, agit: 'ilford', steps: clone(DEFAULT_STEPS) });
 let sel = Object.assign(defaults(), store.get('dt.sel', {}));
 // por si cambia el formato de pasos entre versiones
 if (!Array.isArray(sel.steps) || !sel.steps.some((s) => s.id === 'dev')) sel.steps = clone(DEFAULT_STEPS);
 if (!AGIT[sel.agit]) sel.agit = 'ilford';
 const saveSel = () => store.set('dt.sel', sel);
 
+/** EI forzadas (sin dato en la hoja) disponibles para la película + revelador + dilución. */
+function forcedIsos(points, f = sel.f) {
+  if (!points.length) return [];
+  const known = new Set(points.map((c) => c.iso));
+  const nom = nominalIso(f, [...known]);
+  return uniq(FORCE_STOPS.map((n) => nearestIso(nom * 2 ** n))).filter((i) => !known.has(i));
+}
+
 function currentCombo() {
-  return catalog().find((c) => c.f === sel.f && c.d === sel.d && c.dil === sel.dil && c.iso === sel.iso) || null;
+  const cat = catalog();
+  const found = cat.find((c) => c.f === sel.f && c.d === sel.d && c.dil === sel.dil && c.iso === sel.iso);
+  if (found || !sel.force) return found || null;
+  const points = cat.filter((c) => c.f === sel.f && c.d === sel.d && c.dil === sel.dil);
+  return forcedIsos(points).includes(sel.iso) ? estimateCombo(points, sel.iso) : null;
 }
 function devSeconds(combo = currentCombo()) {
   if (!combo) return 0;
@@ -108,13 +171,15 @@ function normalize() {
   const forDev = forFilm.filter((c) => c.d === sel.d);
   const dils = uniq(forDev.map((c) => c.dil)).sort(dilSort);
   if (!dils.includes(sel.dil)) sel.dil = dils[0] ?? null;
-  const isos = uniq(forDev.filter((c) => c.dil === sel.dil).map((c) => c.iso)).sort(isoSort);
+  const points = forDev.filter((c) => c.dil === sel.dil);
+  const forced = sel.force ? forcedIsos(points) : [];
+  const isos = uniq([...points.map((c) => c.iso), ...forced]).sort(isoSort);
   if (!isos.includes(sel.iso)) {
     // preferir la ISO nominal de la película, o la más cercana
     const box = BOX_ISO[sel.f];
     sel.iso = isos.includes(box) ? box : isos.reduce((a, b) => (Math.abs(b - box) < Math.abs(a - box) ? b : a), isos[0]) ?? null;
   }
-  return { cat, films, forFilm, devs, dils, isos };
+  return { cat, films, forFilm, devs, dils, isos, forced };
 }
 
 /* ================= render configuración ================= */
@@ -128,7 +193,7 @@ function chip(label, checked, onClick, extra) {
 }
 
 function renderSetup() {
-  const { films, devs, dils, isos, forFilm } = normalize();
+  const { films, devs, dils, isos, forFilm, forced } = normalize();
 
   // Películas agrupadas por marca
   const fs = $('#film');
@@ -152,8 +217,11 @@ function renderSetup() {
     let tag = '';
     if (i > nominal) tag = `+${Math.round(Math.log2(i / nominal) * 10) / 10}`;
     if (i < nominal) tag = `${Math.round(Math.log2(i / nominal) * 10) / 10}`;
-    return chip(String(i), i === sel.iso, () => { sel.iso = i; update(); }, tag);
+    const b = chip(String(i), i === sel.iso, () => { sel.iso = i; update(); }, tag);
+    if (forced.includes(i)) { b.classList.add('est'); b.title = 'Sin dato en la hoja: tiempo estimado'; }
+    return b;
   }));
+  $('#btnForce').setAttribute('aria-pressed', String(sel.force));
 
   for (const b of $('#fmt').children) b.setAttribute('aria-checked', String(b.dataset.v === sel.fmt));
   $('#temp').textContent = `${sel.temp.toFixed(1)}°`;
@@ -161,12 +229,18 @@ function renderSetup() {
   // Resultado
   const combo = currentCombo();
   const secs = devSeconds(combo);
-  $('#devTime').textContent = combo ? fmt(secs) : '—';
+  const timeEl = $('#devTime');
+  const timeTxt = combo ? fmt(secs) : '—';
+  if (timeEl.textContent !== timeTxt) {
+    timeEl.textContent = timeTxt;
+    timeEl.classList.remove('pop'); void timeEl.offsetWidth; timeEl.classList.add('pop');
+  }
+  $('#comboFilm').textContent = sel.f || '—';
+  $('#comboDev').textContent = sel.d ? `${sel.d} · ${sel.dil ?? ''}` : '';
   const sub = $('#devSub');
   if (combo) {
     const base = sel.fmt === '120' && combo.t120 ? combo.t120 : combo.t;
-    const parts = [`${sel.d} ${sel.dil} · EI ${sel.iso} · ${sel.fmt === '120' ? '120' : '35 mm'}`];
-    sub.replaceChildren(parts[0]);
+    sub.replaceChildren(`EI ${sel.iso} · ${sel.fmt === '120' ? '120' : '35 mm'} · ${sel.temp.toFixed(1)} °C`);
     const baseTemp = combo.temp || 20;
     if (combo.range) {
       sub.append(el('br'), 'La hoja indica ', el('b', { textContent: `${fmt(combo.range[0] * 60)}–${fmt(combo.range[1] * 60)} a ${baseTemp} °C` }), ': se usa el punto medio');
@@ -187,7 +261,12 @@ function renderSetup() {
     if (sel.fmt === '120' && !combo.t120) sub.append(el('br'), 'Sin tiempo específico para 120: se usa el de 35 mm.');
   } else sub.textContent = '';
   const note = $('#srcNote');
-  if (combo?.src === 'custom') {
+  note.title = '';
+  if (combo?.src === 'est') {
+    note.className = 'note warn est';
+    note.textContent = `Estimado · ${combo.from}`;
+    note.title = 'Sin dato en la hoja. Probalo antes y guardalo si funciona.';
+  } else if (combo?.src === 'custom') {
     note.className = 'note';
     note.textContent = '✓ Tiempo guardado por vos.';
   } else if (combo?.ref) {
@@ -197,19 +276,15 @@ function renderSetup() {
     else note.append(combo.ref.label);
   } else {
     note.className = 'note warn';
-    note.textContent = 'Tiempo de referencia del catálogo base. Confirmalo en Massive Dev Chart o en la hoja técnica antes de revelar, y guardalo con “Editar tiempo”.';
+    note.textContent = 'Sin fuente: confirmalo en MDC o en la hoja técnica.';
   }
   $('#lnkMdc').href = mdcUrl(sel.f || '', sel.d || '');
   $('#btnEdit').disabled = !combo;
+  $('#btnEdit').textContent = combo?.src === 'est' ? 'Guardar tiempo' : 'Editar tiempo';
 
   // Agitación
-  $('#agit').replaceChildren(...Object.entries(AGIT).map(([k, a]) => {
-    const b = el('button', { type: 'button', className: 'agit' }, el('b', { textContent: a.label }), el('span', { textContent: a.desc }));
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(k === sel.agit));
-    b.addEventListener('click', () => { sel.agit = k; update(); });
-    return b;
-  }));
+  $('#agit').replaceChildren(...Object.entries(AGIT).map(([k, a]) => chip(a.label, k === sel.agit, () => { sel.agit = k; update(); })));
+  $('#agitDesc').textContent = AGIT[sel.agit].desc;
 
   renderSteps(secs);
   $('#btnStart').disabled = !combo;
@@ -246,6 +321,18 @@ function renderSteps(devSecs) {
   }));
   const total = sel.steps.filter((s) => s.on).reduce((a, s) => a + (s.id === 'dev' ? devSecs : s.sec), 0);
   $('#totalTime').textContent = fmt(total);
+  $('#totalTime2').textContent = fmt(total);
+
+  // Barra proporcional de pasos (los cortos con un mínimo para que se lean)
+  const on = sel.steps.filter((s) => s.on);
+  $('#btnSteps').replaceChildren(...on.map((s, i) => {
+    const sec = s.id === 'dev' ? devSecs : s.sec;
+    const seg = el('span', { className: `seg-step${s.id === 'dev' ? ' dev' : ''}`, title: `${s.name} ${fmt(sec)}` },
+      el('b', { textContent: s.name }), el('span', { textContent: fmt(sec) }));
+    seg.style.flexGrow = String(Math.max(sec, total * 0.11));
+    seg.style.animationDelay = `${i * 0.03}s`;
+    return seg;
+  }));
 }
 
 function update() { saveSel(); renderSetup(); }
@@ -274,7 +361,7 @@ function openCombo(c, title) {
 }
 function openEditCombo() {
   const c = currentCombo();
-  if (c) openCombo(c, 'Editar tiempo');
+  if (c) openCombo(c, c.src === 'est' ? 'Guardar tiempo forzado' : 'Editar tiempo');
 }
 function saveCustom() { store.set('dt.custom', custom); }
 
@@ -533,7 +620,7 @@ let logFromRun = false;
 
 const metaFromSel = () => ({
   f: sel.f, d: sel.d, dil: sel.dil, iso: sel.iso, fmt: sel.fmt, temp: sel.temp, agit: sel.agit,
-  devSec: devSeconds(), types: sel.steps.filter((s) => s.on).map((s) => s.id).filter((id) => TYPES[id]),
+  devSec: devSeconds(), ...(currentCombo()?.src === 'est' ? { est: true } : {}), types: sel.steps.filter((s) => s.on).map((s) => s.id).filter((id) => TYPES[id]),
 });
 
 function openLog(meta, fromRun) {
@@ -612,7 +699,7 @@ function renderLog() {
       el('div', { className: 'log-h' },
         el('div', {}, el('b', { textContent: l.f }), el('small', { textContent: fmtDate(l.ts) })),
         el('span', { className: 'rolls', textContent: `×${l.rolls}` })),
-      el('div', { className: 'chem-meta', textContent: `${l.d} ${l.dil} · EI ${l.iso} · ${l.fmt === '120' ? '120' : '35 mm'} · ${fmt(l.devSec)} a ${Number(l.temp).toFixed(1)} °C` }),
+      el('div', { className: 'chem-meta', textContent: `${l.d} ${l.dil} · EI ${l.iso}${l.est ? ' (est.)' : ''} · ${l.fmt === '120' ? '120' : '35 mm'} · ${fmt(l.devSec)} a ${Number(l.temp).toFixed(1)} °C` }),
       ...(chemNames.length ? [el('div', { className: 'chem-meta', textContent: `Químicos: ${chemNames.join(', ')}` })] : []),
       ...(l.note ? [el('div', { className: 'log-note', textContent: l.note })] : []),
       el('div', { className: 'actions left' }, del));
@@ -638,6 +725,9 @@ document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (
 /* ================= controles de configuración ================= */
 $('#film').addEventListener('change', (e) => { sel.f = e.target.value; sel.d = sel.dil = sel.iso = null; update(); });
 $('#dev').addEventListener('change', (e) => { sel.d = e.target.value; sel.dil = sel.iso = null; update(); });
+$('#btnCombo').addEventListener('click', () => $('#dlgPick').showModal());
+$('#btnSteps').addEventListener('click', () => $('#dlgSteps').showModal());
+$('#btnForce').addEventListener('click', () => { sel.force = !sel.force; update(); });
 $('#fmt').addEventListener('click', (e) => { const v = e.target.closest('button')?.dataset.v; if (v) { sel.fmt = v; update(); } });
 const bumpTemp = (d) => { sel.temp = Math.min(30, Math.max(14, Math.round((sel.temp + d) * 2) / 2)); update(); };
 $('#tMinus').addEventListener('click', () => bumpTemp(-0.5));
@@ -648,7 +738,7 @@ const safeOn = store.get('dt.safe', false);
 const applySafe = (on) => {
   document.documentElement.classList.toggle('safelight', on);
   $('#btnSafe').setAttribute('aria-pressed', String(on));
-  document.querySelector('meta[name="theme-color"]').content = on ? '#000000' : '#0c0a09';
+  document.querySelector('meta[name="theme-color"]').content = on ? '#000000' : '#f6f5f2';
 };
 applySafe(safeOn);
 $('#btnSafe').addEventListener('click', () => {
@@ -778,7 +868,7 @@ function buildRun() {
   }));
   return {
     steps, idx: 0, state: 'ready', startAt: 0, acc: 0,
-    label: `${sel.f} · ${sel.d} ${sel.dil} · EI ${sel.iso} · ${sel.temp.toFixed(1)} °C`,
+    label: `${sel.f} · ${sel.d} ${sel.dil} · EI ${sel.iso}${combo?.src === 'est' ? ' (est.)' : ''} · ${sel.temp.toFixed(1)} °C`,
     meta: metaFromSel(),
   };
 }
@@ -830,7 +920,7 @@ function tick() {
 function drawMarks() {
   const g = $('#agitMarks');
   const step = run.steps[run.idx];
-  const r = 92, C = 2 * Math.PI * r;
+  const r = 100, C = 2 * Math.PI * r;
   const ivs = intervals(step.scheme, step.sec);
   g.replaceChildren(...ivs.map(([s, e]) => {
     const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -842,8 +932,7 @@ function drawMarks() {
     c.dataset.s = s; c.dataset.e = e;
     return c;
   }));
-  const p = $('#prog');
-  p.setAttribute('stroke-dasharray', String(C));
+  $('#prog').setAttribute('stroke-dasharray', String(2 * Math.PI * 88));
   // el anillo de agitación se renderiza en el primer renderRun
 }
 
@@ -852,7 +941,7 @@ function renderRun() {
   const step = run.steps[run.idx];
   const e = Math.min(elapsed(), step.sec);
   const remain = step.sec - e;
-  const C = 2 * Math.PI * 92;
+  const C = 2 * Math.PI * 88;
 
   $('#runStep').textContent = step.name;
   $('#runSub').textContent = run.label;
@@ -896,26 +985,34 @@ function renderRun() {
   }
   if (run.state === 'paused') { cls = ''; T = 'En pausa'; }
   banner.className = `banner ${cls}`;
+  $('#run').dataset.state = run.state;
+  $('.dial').classList.toggle('agit', cls === 'agitate' && run.state === 'running');
   $('#bannerT').textContent = T;
   $('#bannerS').textContent = S;
 
   // Botón principal
   const main = $('#btnMain');
-  main.textContent = {
+  main.dataset.state = run.state;
+  const mainTxt = {
     ready: 'Iniciar', running: 'Pausar', paused: 'Seguir',
     stepdone: `▶ ${run.steps[run.idx + 1]?.name ?? ''}`,
     done: 'Terminar',
   }[run.state];
+  $('#btnMainTxt').textContent = mainTxt;
+  main.setAttribute('aria-label', mainTxt);
   $('#btnPrev').disabled = run.idx === 0 && run.state === 'ready';
   $('#btnNext').disabled = run.idx >= run.steps.length - 1 && run.state !== 'running' && run.state !== 'paused';
 
   // Mini lista de pasos
   const mini = $('#runSteps');
   if (mini.children.length !== run.steps.length) {
-    mini.replaceChildren(...run.steps.map((s) => el('li', {}, el('b', { textContent: s.name }), fmt(s.sec))));
+    mini.replaceChildren(...run.steps.map((s) => el('li', {}, el('b', { textContent: s.name }), fmt(s.sec), el('i'))));
   }
+  const curBar = mini.children[run.idx]?.querySelector('i');
   [...mini.children].forEach((li, i) => {
     li.className = i === run.idx ? 'cur' : i < run.idx ? 'past' : '';
+    const bar = li.querySelector('i');
+    if (bar) bar.style.width = li === curBar?.parentElement ? `${(e / step.sec) * 100}%` : '';
   });
 }
 
